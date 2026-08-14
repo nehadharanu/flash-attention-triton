@@ -62,14 +62,39 @@ bash scripts/runpod_setup.sh    # installs, tests, benchmarks, plots
 
 ### Windows
 
-There are no official Triton wheels for Windows; use the community build.
+Two extra things are required compared to Linux.
+
+**1. Triton.** There are no official Triton wheels for Windows. First check
+whether your PyTorch build already ships one:
 
 ```powershell
 python -m venv .venv
 .venv\Scripts\pip install torch --index-url https://download.pytorch.org/whl/cu126
-.venv\Scripts\pip install "triton-windows<3.4"
-.venv\Scripts\pip install -e ".[dev]"
+.venv\Scripts\python -c "import triton; print(triton.__version__)"
 ```
+
+If that fails, install the community build — matching the Triton major/minor
+version your torch expects, since a mismatched pair fails as obscure codegen
+errors rather than a clean import error:
+
+```powershell
+.venv\Scripts\pip install triton-windows
+```
+
+Then `.venv\Scripts\pip install -e ".[dev]"`.
+
+**2. An MSVC C++ toolchain.** Triton JIT-compiles each kernel by shelling out to
+`cl.exe`, which is only on PATH inside a developer prompt. Install Visual Studio
+Build Tools with the *Desktop development with C++* workload, then use the
+provided launcher, which locates and initialises the toolchain for you:
+
+```powershell
+scripts\run_local.bat -m pytest -q
+scripts\run_local.bat benchmarks\bench.py --config gpt2 --causal
+```
+
+Running `pytest` directly, outside that launcher, will fail at the first kernel
+compile.
 
 ## GPU requirements
 
