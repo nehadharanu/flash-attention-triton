@@ -8,11 +8,8 @@ venv/
 .pytest_cache/
 .ipynb_checkpoints/
 
-# benchmark artifacts
-results/*.csv
-results/*.json
-results/*.png
-!results/.gitkeep
+# Benchmark artifacts under results/ ARE tracked: the report cites them, and a
+# portfolio repo should ship the evidence for its own numbers.
 
 # triton cache
 .triton/

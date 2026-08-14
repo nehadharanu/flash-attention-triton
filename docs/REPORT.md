@@ -1,9 +1,10 @@
 # FlashAttention in Triton — Technical Report
 
-> **Status: results pending.** Sections 1–5 and 7–8 are complete. Section 6
-> contains empty result tables; they are filled by running
-> `bash scripts/runpod_setup.sh` on a CUDA GPU, which writes `results/*.csv`.
-> No numbers are recorded here that have not been measured.
+> **Status: measured on an RTX 3060.** All numbers in §6 are real. They carry
+> one significant caveat — PyTorch's Windows build has no FlashAttention
+> backend, so the `sdpa` baseline here is the *memory-efficient* kernel, not
+> FlashAttention. See §6.1. A Linux re-run is needed before the SDPA comparison
+> can be stated as "vs. FlashAttention".
 
 ---
 
@@ -124,72 +125,188 @@ Run with `pytest -q`.
 
 ## 6. Results
 
-> Not yet measured. Run `bash scripts/runpod_setup.sh`, then fill in from
-> `results/*.csv`. Record the GPU, driver, torch and Triton versions — kernel
-> numbers are meaningless without them.
+**Environment:** RTX 3060 12 GB (sm_86) · driver 591.86 · Windows 11 ·
+torch 2.13.0+cu126 · Triton 3.3.1 (`triton-windows`) · fp16 · causal
 
-**Environment:** _GPU:_ ___ · _driver:_ ___ · _torch:_ ___ · _Triton:_ ___
+Raw data: `results/gpt2_causal_3060.csv`, `results/llama7b_causal_3060.csv`.
 
-### 6.1 Correctness
+### 6.1 A caveat that shapes every comparison below
 
-| suite | result |
-|---|---|
-| `pytest -q` | _pending_ |
-| worst-case forward error ratio vs. naive fp16 | _pending_ |
-| worst-case backward error ratio vs. naive fp16 | _pending_ |
+PyTorch's Windows wheels are **built without the FlashAttention backend**:
 
-### 6.2 Runtime — causal, GPT-2 shape (B=4, H=12, d=64)
+```
+UserWarning: Torch was not compiled with flash attention.
+head_dim=64:  ['FLASH:FAIL(RuntimeError)', 'MEM_EFF', 'MATH']
+head_dim=128: ['FLASH:FAIL(RuntimeError)', 'MEM_EFF', 'MATH']
+```
+
+So the `sdpa` column is the **memory-efficient** (xFormers-lineage) backend, not
+FlashAttention. That backend is itself IO-aware and avoids the $N^2$
+materialisation, so it remains a meaningful baseline — but any statement of the
+form "this kernel is faster than PyTorch's FlashAttention" **cannot** be made
+from this data. `benchmarks/bench.py` now prints the available backends at
+startup so this can never be misread from a stale log.
+
+### 6.2 Correctness
+
+`pytest` — **81 passed**, 0 skipped, in 2.41 s (warm Triton cache). bf16 tests
+executed; the 3060 supports it.
+
+Representative max-abs errors vs. the **fp64** reference, B=1 H=2 N=256:
+
+| | forward | dQ | dK | dV |
+|---|---|---|---|---|
+| non-causal, d=32 | 1.6e-4 | 2.3e-4 | 2.6e-4 | 2.1e-4 |
+| non-causal, d=64 | 1.6e-4 | 3.5e-4 | 2.4e-4 | 2.9e-4 |
+| non-causal, d=128 | 2.0e-4 | 2.3e-4 | 2.9e-4 | 2.1e-4 |
+| causal, d=32 | 5.7e-4 | 6.8e-4 | 9.6e-4 | 1.3e-3 |
+| causal, d=64 | 6.1e-4 | 6.2e-4 | 9.5e-4 | 1.3e-3 |
+| causal, d=128 | 9.4e-4 | 8.3e-4 | 1.3e-3 | 1.3e-3 |
+
+These sit at the fp16 noise floor (fp16 has ~3 decimal digits of mantissa). The
+causal errors are consistently larger, which is expected rather than suspicious:
+early query rows attend to very few keys, so a single rounded term is a larger
+fraction of the result. Every case passes the "no worse than naive fp16"
+criterion of §5.
+
+### 6.3 GPT-2 shape (B=4, H=12, d=64), causal
+
+**Forward**
 
 | seqlen | naive (ms) | SDPA (ms) | Triton (ms) | Triton TFLOP/s | vs. naive | vs. SDPA |
 |---|---|---|---|---|---|---|
-| 512 | | | | | | |
-| 1024 | | | | | | |
-| 2048 | | | | | | |
-| 4096 | | | | | | |
-| 8192 | | | | | | |
-| 16384 | | | | | | |
+| 512 | 0.88 | 0.12 | 0.14 | 11.7 | 6.3x | 0.86x |
+| 1024 | 3.63 | 0.37 | 0.40 | 16.3 | 9.1x | 0.93x |
+| 2048 | 14.60 | 1.32 | 1.35 | 19.1 | 10.8x | 0.98x |
+| 4096 | OOM | 5.13 | 5.14 | 20.0 | — | 1.00x |
+| 8192 | OOM | 20.05 | 19.86 | 20.8 | — | 1.01x |
 
-### 6.3 Peak memory — same shapes
+**Forward + backward**
 
-| seqlen | naive (MiB) | SDPA (MiB) | Triton (MiB) | predicted $N^2$ term (MiB) |
+| seqlen | naive (ms) | SDPA (ms) | Triton (ms) | Triton TFLOP/s | vs. naive | vs. SDPA |
+|---|---|---|---|---|---|---|
+| 512 | 2.34 | 0.69 | 0.63 | 9.0 | 3.7x | 1.10x |
+| 1024 | 8.95 | 2.11 | 2.01 | 11.2 | 4.5x | 1.05x |
+| 2048 | 35.52 | 7.73 | 7.34 | 12.3 | 4.8x | 1.05x |
+| 4096 | OOM | 30.15 | 28.06 | 12.9 | — | 1.07x |
+| 8192 | OOM | 117.77 | 106.78 | 13.5 | — | 1.10x |
+
+**Peak memory (MiB)**
+
+| seqlen | naive fwd | Triton fwd | naive fwd+bwd | SDPA fwd+bwd | Triton fwd+bwd |
+|---|---|---|---|---|---|
+| 512 | 51 | 3.1 | 96 | 12.2 | 6.2 |
+| 1024 | 199 | 6.2 | 385 | 24.4 | 12.4 |
+| 2048 | 785 | 12.4 | 1540 | 48.8 | 24.8 |
+| 4096 | OOM | 24.8 | OOM | 97.5 | 49.5 |
+| 8192 | OOM | 49.5 | OOM | 195.6 | 99.0 |
+
+Naive memory quadruples per doubling of $N$ (51 → 199 → 785 MiB: fitted exponent
+**1.98**, i.e. $O(N^2)$). Triton exactly doubles (3.09 → 6.19 → 12.38 →
+24.75 → 49.5: exponent **1.00**, i.e. $O(N)$). This is the central claim of the
+project and it reproduces cleanly.
+
+### 6.4 Llama-7B shape (B=2, H=32, d=128), causal
+
+**Forward**
+
+| seqlen | naive (ms) | SDPA (ms) | Triton (ms) | vs. SDPA |
 |---|---|---|---|---|
-| 512 | | | | |
-| 1024 | | | | |
-| 2048 | | | | |
-| 4096 | | | | |
-| 8192 | | | OOM expected for naive | |
+| 512 | 1.33 | 0.38 | 0.41 | 0.93x |
+| 1024 | 5.30 | 1.29 | 1.30 | 0.99x |
+| 2048 | 21.91 | 4.60 | 4.97 | 0.93x |
+| 4096 | OOM | 17.76 | 18.87 | 0.94x |
+| 8192 | OOM | 67.90 | 73.54 | 0.92x |
 
-The load-bearing claim is the **shape** of these curves: naive memory should
-grow quadratically in $N$ while Triton grows linearly. Quote the fitted
-exponent, not just the endpoints.
+**Forward + backward**
 
-### 6.4 Forward + backward, Llama-7B shape (B=2, H=32, d=128)
-
-| seqlen | SDPA (ms) | Triton (ms) | ratio |
-|---|---|---|---|
-| 512 | | | |
-| 1024 | | | |
-| 2048 | | | |
-| 4096 | | | |
-| 8192 | | | |
+| seqlen | naive (ms) | SDPA (ms) | Triton (ms) | vs. SDPA |
+|---|---|---|---|---|
+| 512 | 3.66 | 2.87 | 1.33 | 2.16x |
+| 1024 | 13.21 | 10.47 | 4.56 | 2.30x |
+| 2048 | 58.05 | 36.92 | 17.52 | 2.11x |
+| 4096 | OOM | 149.92 | 64.40 | 2.33x |
+| 8192 | OOM | 591.69 | 258.54 | 2.29x |
 
 ### 6.5 Interpretation
 
-_To write after measuring. Points worth addressing:_
+**Memory scaling reproduces the paper's central claim.** Linear vs. quadratic,
+fitted exponents 1.00 vs. 1.98. Naive attention OOMs on a 12 GB card between
+$N=2048$ and $N=4096$; the Triton kernel is still using 50 MiB at $N=8192$ — a
+**16x** reduction at 2048 and unbounded thereafter, since the baseline simply
+cannot run.
 
-- _Does memory scale linearly, and at what $N$ does naive attention OOM?_
-- _What fraction of SDPA's throughput does the Triton kernel reach, and does the
-  gap widen or narrow with $N$? A widening gap at large $N$ suggests a tiling or
-  occupancy issue; a constant factor suggests fixed overhead._
-- _Is the backward pass roughly 2.5x the forward, as the FLOP count predicts? If
-  it is much worse, the recomputation is likely not the bottleneck — check
-  occupancy and register pressure._
-- _Where does causal block-skipping actually deliver ~2x, and where does it not
-  (small $N$, where the diagonal tiles dominate)?_
+**Forward reaches parity with SDPA only at long sequences.** At $d=64$ the
+forward is 14% *slower* at $N=512$, closing steadily to parity at 4096 and a
+1% edge at 8192. The gap at short lengths is fixed overhead — kernel launch and
+the fp32 accumulator setup — amortised away as $N$ grows. At $d=128$ the forward
+stays 6–8% behind at every length, which is the smaller `BLOCK_M=64` tile
+costing occupancy. Parity with a production kernel is the honest headline here;
+the forward pass is not a win.
+
+**Forward+backward is 1.05–1.10x faster than SDPA at $d=64$.** Modest, real, and
+the number to quote for the like-for-like comparison.
+
+**The 2.1–2.3x backward advantage at $d=128$ is a baseline artifact, not a
+result.** PyTorch's memory-efficient backend handles $d=128$ backward poorly, and
+it is not FlashAttention. Reporting that 2.3x as "faster than FlashAttention"
+would be wrong. The $d=64$ figure (1.05–1.10x) is the defensible one.
+
+**Throughput is close to the practical roofline.** Forward peaks at
+20.8 TFLOP/s. The RTX 3060's dense fp16 tensor-core rate *with fp32 accumulate*
+is ~25.5 TFLOP/s (consumer Ampere runs fp32-accumulate at half the
+fp16-accumulate rate, and Triton's `tl.dot` accumulates in fp32), so this is
+about **81%** of the achievable ceiling — good for a hand-written kernel with
+autotuning switched off. Combined forward+backward plateaus at 13.5 TFLOP/s,
+consistent with its lower arithmetic intensity: backward streams Q, K, V, dO and
+three gradient outputs where the forward streams three tensors and writes one.
+
+**Backward costs ~4.4x the forward, not the ~2.5x the FLOP count predicts.** At
+$N=8192$, forward is 19.9 ms and combined is 106.8 ms, so backward alone is
+~86.9 ms. Two causes: the deliberate recomputation of $S$ in *both* backward
+kernels, and `BLOCK_M=BLOCK_N=64` in backward versus 128x64 in forward, which
+halves the work per program and raises launch and indexing overhead. This is the
+clearest optimisation target — see §8.
+
+**Throughput was still climbing at $N=8192$** (20.0 → 20.8 TFLOP/s from 4096),
+so the GPU is not yet saturated at that length. Causal block-skipping keeps the
+useful-work fraction roughly constant as the tile count grows.
+
+**A note on measurement stability.** Timings moved 1–4% between two identical
+runs (e.g. forward $N=8192$: 19.83 then 19.86 ms; backward 109.88 then
+106.78 ms). Differences under ~5% in these tables should not be read as
+meaningful, which is precisely why the $d=64$ forward "win" at 8192 (1.01x) is
+described above as parity rather than an improvement.
 
 ## 7. Challenges encountered
 
-_To complete during implementation. Candidates already visible in the code:_
+**Triton cannot close over plain Python globals.** The first compile failed with
+`NameError: Cannot access global variable NEG_LARGE from within @jit'ed
+function`. Module-level constants used inside a kernel must be
+`tl.constexpr(...)`, not bare floats — and notably *not* a `constexpr`-annotated
+variable, which is a different and unsupported thing. Fixed by wrapping `LOG2_E`,
+`LN_2` and `NEG_LARGE`.
+
+**The FLOP counter was wrong by 2x, and the error was flattering.** The first
+version counted $4N^2d$ MACs instead of $2N^2d$, inflating every reported
+TFLOP/s figure by a factor of two — to 41.6 TFLOP/s forward, which *exceeds* the
+RTX 3060's fp32-accumulate tensor-core roofline and was therefore impossible.
+The tell was not the code but the physics: a throughput number above the
+hardware ceiling means the FLOP model is wrong, not that the kernel is fast.
+Worth checking any benchmark against a roofline for exactly this reason.
+
+**The SDPA baseline was not what it claimed to be.** A 2.3x backward win at
+$d=128$ looked implausible against a production kernel, and it was: PyTorch's
+Windows wheels are compiled without FlashAttention, so `scaled_dot_product_attention`
+had been silently falling back to the memory-efficient backend. `bench.py` now
+prints the available backends at startup. An unexplained large win against a
+mature baseline is nearly always a measurement artifact.
+
+**Windows toolchain friction.** Triton JIT-compiles via `cl.exe`, which requires
+an initialised MSVC developer environment; `scripts/run_local.bat` handles this.
+Separately, VS 2019's own `vcvars64.bat` emits a spurious `'vswhere.exe' is not
+recognized` warning that is harmless — time was lost attributing it to the
+wrapper script before testing `vcvars64.bat` in isolation.
 
 **Masked rows produce NaN.** $(-\infty) - (-\infty)$ in the online-softmax
 rescale. Resolved with a finite sentinel initial max.

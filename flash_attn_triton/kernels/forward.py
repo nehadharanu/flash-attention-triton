@@ -26,14 +26,16 @@ see a standard logsumexp.
 import triton
 import triton.language as tl
 
-LOG2_E = 1.4426950408889634  # log2(e)
-LN_2 = 0.6931471805599453  # ln(2)
+# These must be tl.constexpr, not plain Python floats: a @triton.jit function can
+# only close over globals that are already constexpr.
+LOG2_E = tl.constexpr(1.4426950408889634)  # log2(e)
+LN_2 = tl.constexpr(0.6931471805599453)  # ln(2)
 
 # Sentinel used to initialise the running max. A finite value (rather than -inf)
 # keeps rows that end up fully masked -- padding rows past the end of the
 # sequence -- from producing (-inf) - (-inf) = NaN. Those rows are discarded by
 # the masked store anyway, but NaNs are easier to avoid than to debug.
-NEG_LARGE = -1.0e30
+NEG_LARGE = tl.constexpr(-1.0e30)
 
 
 @triton.jit

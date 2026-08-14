@@ -18,7 +18,10 @@ import matplotlib.pyplot as plt  # noqa: E402
 COLORS = {"triton": "#0072B2", "sdpa": "#009E73", "naive": "#D55E00"}
 LABELS = {
     "triton": "FlashAttention (Triton, ours)",
-    "sdpa": "PyTorch SDPA (fused)",
+    # Deliberately not labelled "fused" or "FlashAttention": which backend SDPA
+    # picks depends on the build (Windows wheels have no FlashAttention at all),
+    # so naming a specific algorithm here would be a claim the data cannot support.
+    "sdpa": "PyTorch SDPA",
     "naive": "PyTorch naive (N x N)",
 }
 

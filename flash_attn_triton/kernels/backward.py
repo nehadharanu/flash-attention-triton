@@ -32,7 +32,8 @@ are cheap and HBM traffic is not.
 import triton
 import triton.language as tl
 
-LOG2_E = 1.4426950408889634
+# Must be tl.constexpr: @triton.jit functions can only close over constexpr globals.
+LOG2_E = tl.constexpr(1.4426950408889634)
 
 
 @triton.jit

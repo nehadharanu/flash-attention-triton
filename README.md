@@ -127,8 +127,25 @@ python benchmarks/bench.py --config gpt2 --causal \
 python benchmarks/plot.py results/gpt2.csv --out results/gpt2.png
 ```
 
-Compared against both PyTorch's fused SDPA (the fair speed baseline) and naive
+Compared against both PyTorch's SDPA (the fair speed baseline) and naive
 materialised attention (the honest memory baseline).
+
+### Measured results (RTX 3060, fp16, causal, GPT-2 shape B=4 H=12 d=64)
+
+| seqlen | naive fwd+bwd | SDPA fwd+bwd | **Triton fwd+bwd** | naive mem | **Triton mem** |
+|---|---|---|---|---|---|
+| 512 | 2.34 ms | 0.69 ms | **0.63 ms** | 96 MiB | **6 MiB** |
+| 2048 | 35.52 ms | 7.73 ms | **7.34 ms** | 1540 MiB | **25 MiB** |
+| 8192 | OOM | 117.77 ms | **106.78 ms** | OOM | **99 MiB** |
+
+Memory scales as $O(N)$ (fitted exponent 1.00) against naive attention's
+$O(N^2)$ (1.98) — a **62x** reduction at $N=2048$, and the naive baseline cannot
+run at all beyond that on 12 GB. Speed is at parity-to-1.10x versus SDPA.
+
+**Read [§6.1 of the report](docs/REPORT.md#61-a-caveat-that-shapes-every-comparison-below)
+before quoting the SDPA comparison:** PyTorch's *Windows* builds ship without a
+FlashAttention backend, so on Windows `sdpa` is the memory-efficient kernel, not
+FlashAttention. Re-run on Linux for a true FlashAttention comparison.
 
 ## References
 

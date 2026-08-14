@@ -42,6 +42,42 @@ IMPLS = {
 }
 
 
+def report_sdpa_backends():
+    """Print which SDPA backends this torch build can actually use.
+
+    This matters more than it looks. PyTorch's *Windows* wheels are built without
+    FlashAttention, so `scaled_dot_product_attention` silently falls back to the
+    memory-efficient backend. Benchmarking against it then compares this kernel to
+    a different algorithm than the name suggests, which would quietly invalidate
+    any "vs. FlashAttention" claim. Print it so the comparison is never ambiguous.
+    """
+    try:
+        from torch.nn.attention import SDPBackend, sdpa_kernel
+    except ImportError:
+        print("SDPA backend introspection unavailable in this torch version")
+        return
+
+    q = torch.randn(1, 4, 256, 64, dtype=torch.float16, device="cuda")
+    names = [("flash", SDPBackend.FLASH_ATTENTION),
+             ("mem_efficient", SDPBackend.EFFICIENT_ATTENTION),
+             ("math", SDPBackend.MATH)]
+    usable = []
+    import warnings
+    for name, backend in names:
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                with sdpa_kernel(backend):
+                    torch.nn.functional.scaled_dot_product_attention(q, q, q)
+            usable.append(name)
+        except Exception:
+            pass
+    print(f"SDPA backends available: {', '.join(usable) if usable else 'none'}")
+    if "flash" not in usable:
+        print("  NOTE: this torch build has no FlashAttention backend, so the "
+              "'sdpa' column below is the memory-efficient kernel, NOT FlashAttention.")
+
+
 def _make_inputs(batch, heads, seqlen, head_dim, dtype, requires_grad):
     return tuple(
         torch.randn(
@@ -53,14 +89,23 @@ def _make_inputs(batch, heads, seqlen, head_dim, dtype, requires_grad):
 
 
 def attention_flops(batch, heads, seqlen, head_dim, causal, backward):
-    """2 matmuls of (N x d x N) and (N x N x d) => 4 * N^2 * d MACs = 8 N^2 d FLOPs.
-    Causal halves it. Backward costs roughly 2.5x forward for this split-kernel
-    design (dV, dP, dK, dQ, plus the recomputed scores)."""
-    flops = 8.0 * seqlen * seqlen * head_dim * batch * heads
+    """Useful FLOPs in one attention call.
+
+    Two matmuls: QK^T is (N x d) @ (d x N) and PV is (N x N) @ (N x d). Each is
+    N*N*d multiply-accumulates, so 2*N^2*d MACs total, and a MAC is 2 FLOPs:
+
+        forward = 4 * N^2 * d   per (batch, head)
+
+    Causal masking halves the useful work, since the skipped tiles are never
+    computed. The backward pass costs ~2.5x the forward (dV, dP, dS, dK, dQ,
+    plus the recomputed scores in both kernels); the timed region for
+    `backward=True` includes the forward, hence 3.5x rather than 2.5x.
+    """
+    flops = 4.0 * seqlen * seqlen * head_dim * batch * heads
     if causal:
         flops *= 0.5
     if backward:
-        flops *= 2.5
+        flops *= 3.5
     return flops
 
 
@@ -199,6 +244,7 @@ def main():
         raise SystemExit("no CUDA GPU available")
     print(f"GPU: {torch.cuda.get_device_name(0)}  torch {torch.__version__}  "
           f"triton {triton.__version__}")
+    report_sdpa_backends()
     run(args)
 
 
