@@ -1,0 +1,18 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# benchmark artifacts
+results/*.csv
+results/*.json
+results/*.png
+!results/.gitkeep
+
+# triton cache
+.triton/

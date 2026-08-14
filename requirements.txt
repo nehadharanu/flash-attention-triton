@@ -1,0 +1,10 @@
+# Core. On Linux (RunPod, Colab, most cloud GPUs) triton ships with torch, so
+# installing torch is enough. On Windows, install triton-windows instead --
+# see README.md.
+torch>=2.4
+
+# Tests
+pytest>=7.4
+
+# Benchmark plots
+matplotlib>=3.7
