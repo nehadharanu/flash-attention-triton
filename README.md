@@ -24,11 +24,12 @@ The $N \times N$ attention matrix is never materialised, in either direction.
 | `flash_attn_triton/kernels/forward.py` | tiled forward with online softmax |
 | `flash_attn_triton/kernels/backward.py` | `D = rowsum(O·dO)` preprocess, plus separate dK/dV and dQ kernels |
 | `flash_attn_triton/interface.py` | `torch.autograd.Function` wrapper |
-| `flash_attn_triton/reference.py` | naive and SDPA baselines |
-| `tests/` | correctness vs. fp64 ground truth, incl. a finite-difference gradient check |
+| `flash_attn_triton/reference.py` | naive and SDPA baselines (MHA and GQA) |
+| `tests/` | correctness vs. fp64 ground truth, incl. a finite-difference gradient check and a grouped-query suite |
 | `benchmarks/` | runtime + peak-memory sweep, and plotting |
 | **[`docs/DERIVATION.md`](docs/DERIVATION.md)** | the full derivation — start here |
 | [`docs/REPORT.md`](docs/REPORT.md) | technical report |
+| [`docs/CASE_STUDY.md`](docs/CASE_STUDY.md) | short case study — the result, and what it cannot verify |
 
 ## Supported
 
@@ -37,10 +38,12 @@ The $N \times N$ attention matrix is never materialised, in either direction.
 - `head_dim` up to 128, including non-powers-of-two
 - any sequence length (no padding to a block multiple required)
 - unequal query/key lengths for cross-attention
+- **grouped-query and multi-query attention** — pass K/V with fewer heads than Q
+  (any divisor, down to a single shared KV head)
 - non-contiguous inputs, e.g. the usual `(B,N,H,D) → (B,H,N,D)` transpose
 
-**Not supported:** dropout, attention bias, arbitrary masks, GQA/MQA, KV-cache
-decode, fp32 inputs.
+**Not supported:** dropout, attention bias, arbitrary masks, KV-cache decode,
+fp32 inputs.
 
 ## Install
 
@@ -130,22 +133,58 @@ python benchmarks/plot.py results/gpt2.csv --out results/gpt2.png
 Compared against both PyTorch's SDPA (the fair speed baseline) and naive
 materialised attention (the honest memory baseline).
 
-### Measured results (RTX 3060, fp16, causal, GPT-2 shape B=4 H=12 d=64)
+### Measured results (A100 80GB, Linux, fp16, causal)
 
-| seqlen | naive fwd+bwd | SDPA fwd+bwd | **Triton fwd+bwd** | naive mem | **Triton mem** |
-|---|---|---|---|---|---|
-| 512 | 2.34 ms | 0.69 ms | **0.63 ms** | 96 MiB | **6 MiB** |
-| 2048 | 35.52 ms | 7.73 ms | **7.34 ms** | 1540 MiB | **25 MiB** |
-| 8192 | OOM | 117.77 ms | **106.78 ms** | OOM | **99 MiB** |
+Benchmarked against PyTorch's **FlashAttention** backend — confirmed present at
+runtime, not assumed. Ratios are triton ÷ SDPA, lower is better.
 
-Memory scales as $O(N)$ (fitted exponent 1.00) against naive attention's
-$O(N^2)$ (1.98) — a **62x** reduction at $N=2048$, and the naive baseline cannot
-run at all beyond that on 12 GB. Speed is at parity-to-1.10x versus SDPA.
+| model shape | H | H_kv | d | fwd | bwd | peak memory vs SDPA |
+|---|---|---|---|---|---|---|
+| GPT-2 124M | 12 | 12 | 64 | 1.23x | 1.49x | **2.94x lower** |
+| GPT-2 XL 1.5B | 25 | 25 | 64 | 1.22x | 1.49x | **2.94x lower** |
+| Llama-2 7B | 32 | 32 | 128 | 1.31x | 1.88x | **2.97x lower** |
+| Llama-2 13B | 40 | 40 | 128 | 1.32x | 1.88x | **2.97x lower** |
+| Llama-2 70B | 64 | 64 | 128 | 1.32x | 1.89x | **2.97x lower** |
+| GPT-3 175B | 96 | 96 | 128 | 1.31x | 1.87x | **2.97x lower** |
+| Llama-2 70B (GQA) | 64 | 8 | 128 | 1.34x | 1.94x | **3.95x lower** |
+| Llama-3 8B (GQA) | 32 | 8 | 128 | 1.32x | 1.92x | **3.95x lower** |
+| Mistral 7B (GQA) | 32 | 8 | 128 | 1.33x | 1.92x | **3.95x lower** |
 
-**Read [§6.1 of the report](docs/REPORT.md#61-a-caveat-that-shapes-every-comparison-below)
-before quoting the SDPA comparison:** PyTorch's *Windows* builds ship without a
-FlashAttention backend, so on Windows `sdpa` is the memory-efficient kernel, not
-FlashAttention. Re-run on Linux for a true FlashAttention comparison.
+*(N=8192; forward peaks at 141 TFLOP/s, ~45% of the A100's fp16 tensor-core peak.
+The GQA rows are measured against `enable_gqa=True` SDPA, which on the A100
+dispatches to FlashAttention and is faster than the expanded-K/V path — the
+harder, and therefore honest, baseline. The MHA rows above them run each model's
+attention *shape* at full KV heads, which for the GQA models is not the deployed
+configuration; see [§7.5](docs/REPORT.md#75-model-shape-sweep).)*
+
+**Honest summary:** slower than production FlashAttention — 1.22–1.34x on the
+forward, 1.42–1.94x on the backward — and **2.9–4.0x more memory-efficient than
+it**. The ratios are essentially flat across an eightfold range of head counts,
+so standing against FlashAttention is a function of `head_dim`, not model size
+([§7.5](docs/REPORT.md#75-model-shape-sweep)) — and smaller `head_dim` is the
+better case in both directions.
+
+Two results are worth reading before trusting the table. GQA is **correct but not
+faster**: at 64:8 the forward runs 7.92 ms against the equivalent MHA shape's
+7.90 ms, because query heads sharing a K/V head are separate programs that each
+load it independently ([§7.9](docs/REPORT.md#79-gqa-performance-and-a-baseline-dilemma-that-resolved-itself)).
+And the **3.95x GQA memory figure is unexplained** — larger than the 2.97x on MHA
+shapes, quoted because it was measured, not because it is understood
+([§9 item 2](docs/REPORT.md#9-limitations-and-future-work)).
+
+Against naive materialised attention, memory scales as $O(N)$ (fitted exponent
+1.00) versus $O(N^2)$ (2.00) — 6 MiB vs 96 MiB at $N=512$, and 396 MiB at
+$N=32768$ where naive cannot run at all on 80 GB.
+
+Getting there took four tuning experiments, all kept in
+[§7 of the report](docs/REPORT.md#7-results--a100-80gb-a-real-flashattention-baseline):
+block sizes tuned for a 3060 cost **2.1x** on the A100 forward, and — less
+intuitively — the largest tile that *fits* is 15–21% slower at `head_dim=64`.
+
+Earlier RTX 3060 numbers are in [§6](docs/REPORT.md#6-results--rtx-3060-no-flashattention-baseline).
+They compare against PyTorch's *memory-efficient* backend, because Windows wheels
+ship without FlashAttention — which is why §6 appeared to show a backward win and
+§7 does not.
 
 ## References
 

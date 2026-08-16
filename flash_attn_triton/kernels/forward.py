@@ -60,15 +60,19 @@ def _attn_fwd_kernel(
     BLOCK_D: tl.constexpr,
     IS_CAUSAL: tl.constexpr,
     EVEN_D: tl.constexpr,
+    GROUP: tl.constexpr,
 ):
     start_m = tl.program_id(0)
     off_bh = tl.program_id(1)
     off_b = off_bh // H
     off_h = off_bh % H
+    # Grouped-query attention: GROUP consecutive query heads share one K/V head.
+    # GROUP == 1 is ordinary MHA and this is an exact no-op.
+    off_h_kv = off_h // GROUP
 
     q_base = Q + off_b * stride_qb + off_h * stride_qh
-    k_base = K + off_b * stride_kb + off_h * stride_kh
-    v_base = V + off_b * stride_vb + off_h * stride_vh
+    k_base = K + off_b * stride_kb + off_h_kv * stride_kh
+    v_base = V + off_b * stride_vb + off_h_kv * stride_vh
     o_base = Out + off_b * stride_ob + off_h * stride_oh
     l_base = Lse + off_b * stride_lb + off_h * stride_lh
 

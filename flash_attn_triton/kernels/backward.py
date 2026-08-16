@@ -105,7 +105,7 @@ def _attn_bwd_dkdv(
     stride_dkb, stride_dkh, stride_dkn, stride_dkd,
     stride_dvb, stride_dvh, stride_dvn, stride_dvd,
     stride_lb, stride_lh, stride_lm,
-    H,
+    H_KV,
     M,
     N,
     HEAD_DIM,
@@ -114,19 +114,30 @@ def _attn_bwd_dkdv(
     BLOCK_D: tl.constexpr,
     IS_CAUSAL: tl.constexpr,
     EVEN_D: tl.constexpr,
+    GROUP: tl.constexpr,
 ):
-    """One program owns a K/V block and accumulates its dK and dV over all queries."""
+    """One program owns a K/V block and accumulates its dK and dV over all queries.
+
+    Under grouped-query attention a single K/V head is read by GROUP query heads,
+    so dK_j and dV_j are sums over all of them. This program is indexed by the *K/V*
+    head and loops over its group internally, which keeps the entire reduction inside
+    one program -- no atomics, and bitwise-reproducible results, exactly as in the
+    MHA case. Indexing by query head instead would split the reduction across GROUP
+    programs and force `atomic_add`, which is the trade the two-kernel split in
+    docs/DERIVATION.md section 3 exists to avoid.
+
+    The cost is parallelism: the grid's second dimension is batch * H_KV rather than
+    batch * H_Q, so GQA launches GROUP times fewer programs, each doing GROUP times
+    more work. K and V are loaded once and reused across the whole group, which is
+    where the bandwidth saving comes from.
+    """
     start_n = tl.program_id(0)
     off_bh = tl.program_id(1)
-    off_b = off_bh // H
-    off_h = off_bh % H
+    off_b = off_bh // H_KV
+    off_h_kv = off_bh % H_KV
 
-    q_base = Q + off_b * stride_qb + off_h * stride_qh
-    k_base = K + off_b * stride_kb + off_h * stride_kh
-    v_base = V + off_b * stride_vb + off_h * stride_vh
-    do_base = DO + off_b * stride_dob + off_h * stride_doh
-    l_base = Lse + off_b * stride_lb + off_h * stride_lh
-    d_base = Delta + off_b * stride_lb + off_h * stride_lh
+    k_base = K + off_b * stride_kb + off_h_kv * stride_kh
+    v_base = V + off_b * stride_vb + off_h_kv * stride_vh
 
     offs_n = start_n * BLOCK_N + tl.arange(0, BLOCK_N)
     offs_d = tl.arange(0, BLOCK_D)
@@ -150,52 +161,63 @@ def _attn_bwd_dkdv(
     # start the query loop at the diagonal. BLOCK_M == BLOCK_N keeps this aligned.
     lo = start_n * BLOCK_N if IS_CAUSAL else 0
 
-    for start_m in range(lo, M, BLOCK_M):
-        offs_m = start_m + tl.arange(0, BLOCK_M)
-        mask_m = offs_m < M
-        qdo_mask = mask_m[:, None] if EVEN_D else (mask_m[:, None] & mask_d[None, :])
+    # Outer loop over the query heads sharing this K/V head. GROUP is constexpr, so
+    # for MHA (GROUP == 1) this unrolls away entirely and the kernel is identical to
+    # the pre-GQA version.
+    for g in tl.static_range(GROUP):
+        off_h_q = off_h_kv * GROUP + g
 
-        q = tl.load(
-            q_base + offs_m[:, None] * stride_qm + offs_d[None, :] * stride_qd,
-            mask=qdo_mask, other=0.0,
-        )
-        do = tl.load(
-            do_base + offs_m[:, None] * stride_dom + offs_d[None, :] * stride_dod,
-            mask=qdo_mask, other=0.0,
-        )
-        lse = tl.load(l_base + offs_m * stride_lm, mask=mask_m, other=0.0)
-        delta = tl.load(d_base + offs_m * stride_lm, mask=mask_m, other=0.0)
+        q_base = Q + off_b * stride_qb + off_h_q * stride_qh
+        do_base = DO + off_b * stride_dob + off_h_q * stride_doh
+        l_base = Lse + off_b * stride_lb + off_h_q * stride_lh
+        d_base = Delta + off_b * stride_lb + off_h_q * stride_lh
 
-        # ---- recompute P for this tile from the stored logsumexp
-        qk = tl.dot(q, tl.trans(k)) * sm_scale
-        p = tl.math.exp2((qk - lse[:, None]) * LOG2_E)
+        for start_m in range(lo, M, BLOCK_M):
+            offs_m = start_m + tl.arange(0, BLOCK_M)
+            mask_m = offs_m < M
+            qdo_mask = mask_m[:, None] if EVEN_D else (mask_m[:, None] & mask_d[None, :])
 
-        valid = mask_m[:, None] & mask_n[None, :]
-        if IS_CAUSAL:
-            valid = valid & (offs_m[:, None] >= offs_n[None, :])
-        p = tl.where(valid, p, 0.0)
+            q = tl.load(
+                q_base + offs_m[:, None] * stride_qm + offs_d[None, :] * stride_qd,
+                mask=qdo_mask, other=0.0,
+            )
+            do = tl.load(
+                do_base + offs_m[:, None] * stride_dom + offs_d[None, :] * stride_dod,
+                mask=qdo_mask, other=0.0,
+            )
+            lse = tl.load(l_base + offs_m * stride_lm, mask=mask_m, other=0.0)
+            delta = tl.load(d_base + offs_m * stride_lm, mask=mask_m, other=0.0)
 
-        # dV_j = sum_i P_ij dO_i
-        dv += tl.dot(tl.trans(p.to(do.dtype)), do)
+            # ---- recompute P for this tile from the stored logsumexp
+            qk = tl.dot(q, tl.trans(k)) * sm_scale
+            p = tl.math.exp2((qk - lse[:, None]) * LOG2_E)
 
-        # dS_ij = P_ij (dP_ij - D_i),  dP_ij = dO_i . V_j
-        dp = tl.dot(do, tl.trans(v))
-        ds = p * (dp - delta[:, None])
-        ds = tl.where(valid, ds, 0.0)
+            valid = mask_m[:, None] & mask_n[None, :]
+            if IS_CAUSAL:
+                valid = valid & (offs_m[:, None] >= offs_n[None, :])
+            p = tl.where(valid, p, 0.0)
 
-        # dK_j = scale * sum_i dS_ij Q_i
-        dk += tl.dot(tl.trans(ds.to(q.dtype)), q)
+            # dV_j = sum_i P_ij dO_i
+            dv += tl.dot(tl.trans(p.to(do.dtype)), do)
+
+            # dS_ij = P_ij (dP_ij - D_i),  dP_ij = dO_i . V_j
+            dp = tl.dot(do, tl.trans(v))
+            ds = p * (dp - delta[:, None])
+            ds = tl.where(valid, ds, 0.0)
+
+            # dK_j = scale * sum_i dS_ij Q_i
+            dk += tl.dot(tl.trans(ds.to(q.dtype)), q)
 
     dk *= sm_scale
 
     tl.store(
-        DK + off_b * stride_dkb + off_h * stride_dkh
+        DK + off_b * stride_dkb + off_h_kv * stride_dkh
         + offs_n[:, None] * stride_dkn + offs_d[None, :] * stride_dkd,
         dk.to(DK.dtype.element_ty),
         mask=kv_mask,
     )
     tl.store(
-        DV + off_b * stride_dvb + off_h * stride_dvh
+        DV + off_b * stride_dvb + off_h_kv * stride_dvh
         + offs_n[:, None] * stride_dvn + offs_d[None, :] * stride_dvd,
         dv.to(DV.dtype.element_ty),
         mask=kv_mask,
@@ -227,16 +249,22 @@ def _attn_bwd_dq(
     BLOCK_D: tl.constexpr,
     IS_CAUSAL: tl.constexpr,
     EVEN_D: tl.constexpr,
+    GROUP: tl.constexpr,
 ):
-    """One program owns a Q block and accumulates its dQ over all keys."""
+    """One program owns a Q block and accumulates its dQ over all keys.
+
+    dQ_i depends on exactly one K/V head, so GQA needs nothing more here than a
+    remapped head index -- unlike dK/dV above, no reduction crosses heads.
+    """
     start_m = tl.program_id(0)
     off_bh = tl.program_id(1)
     off_b = off_bh // H
     off_h = off_bh % H
+    off_h_kv = off_h // GROUP
 
     q_base = Q + off_b * stride_qb + off_h * stride_qh
-    k_base = K + off_b * stride_kb + off_h * stride_kh
-    v_base = V + off_b * stride_vb + off_h * stride_vh
+    k_base = K + off_b * stride_kb + off_h_kv * stride_kh
+    v_base = V + off_b * stride_vb + off_h_kv * stride_vh
     do_base = DO + off_b * stride_dob + off_h * stride_doh
     l_base = Lse + off_b * stride_lb + off_h * stride_lh
     d_base = Delta + off_b * stride_lb + off_h * stride_lh

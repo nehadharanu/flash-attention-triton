@@ -1,0 +1,309 @@
+==> NVIDIA A100-SXM4-80GB   FA_SMEM_MARGIN=0.99   tag=a100_m0.99
+
+======================= gpt2 =======================
+GPU: NVIDIA A100-SXM4-80GB  torch 2.13.0+cu130  triton 3.7.1
+SDPA backends available: flash, mem_efficient, math
+shared memory budget: 166912 B   fwd tile 128x128w8s3   bwd tile 128x128w8s2
+
+=== FWD  config=gpt2 batch=4 heads=12 d=64 causal=True dtype=fp16 ===
+  seqlen                triton                  sdpa                 naive
+--------------------------------------------------------------------------
+     512     0.05ms       3MiB     0.04ms       3MiB     0.24ms      51MiB
+    1024     0.10ms       6MiB     0.08ms       6MiB     0.88ms     199MiB
+    2048     0.29ms      12MiB     0.21ms      12MiB     3.47ms     784MiB
+    4096     0.97ms      25MiB     0.68ms      25MiB    15.35ms    3112MiB
+    8192     3.57ms      50MiB     2.46ms      50MiB    64.65ms   12416MiB
+   16384    13.67ms      99MiB     9.61ms      99MiB        (skipped: OOM)
+   32768    53.55ms     198MiB    37.38ms     198MiB        (skipped: OOM)
+
+=== BWD  config=gpt2 batch=4 heads=12 d=64 causal=True dtype=fp16 ===
+  seqlen                triton                  sdpa                 naive
+--------------------------------------------------------------------------
+     512     0.36ms       6MiB     0.14ms      18MiB     0.60ms      96MiB
+    1024     0.45ms      12MiB     0.30ms      36MiB     2.12ms     385MiB
+    2048     1.36ms      25MiB     0.84ms      73MiB     7.95ms    1540MiB
+    4096     4.70ms      50MiB     2.65ms     146MiB    32.90ms    6160MiB
+    8192    17.44ms      99MiB     9.48ms     291MiB   134.16ms   24640MiB
+   16384    66.87ms     198MiB    35.89ms     582MiB        (skipped: OOM)
+   32768   262.81ms     396MiB   140.43ms    1164MiB        (skipped: OOM)
+
+wrote results/gpt2_causal_a100_m0.99.csv
+
+======================= gpt2xl =======================
+GPU: NVIDIA A100-SXM4-80GB  torch 2.13.0+cu130  triton 3.7.1
+SDPA backends available: flash, mem_efficient, math
+shared memory budget: 166912 B   fwd tile 128x128w8s3   bwd tile 128x128w8s2
+
+=== FWD  config=gpt2xl batch=2 heads=25 d=64 causal=True dtype=fp16 ===
+  seqlen                triton                  sdpa                 naive
+--------------------------------------------------------------------------
+     512     0.05ms       3MiB     0.04ms       3MiB     0.26ms      55MiB
+    1024     0.10ms       6MiB     0.08ms       6MiB     0.91ms     207MiB
+    2048     0.30ms      13MiB     0.21ms      13MiB     3.61ms     816MiB
+    4096     1.01ms      27MiB     0.70ms      27MiB    15.99ms    3241MiB
+    8192     3.71ms      52MiB     2.60ms      52MiB    67.28ms   12928MiB
+   16384    14.22ms     103MiB     9.98ms     103MiB        (skipped: OOM)
+
+=== BWD  config=gpt2xl batch=2 heads=25 d=64 causal=True dtype=fp16 ===
+  seqlen                triton                  sdpa                 naive
+--------------------------------------------------------------------------
+     512     0.29ms       6MiB     0.14ms      19MiB     0.60ms     104MiB
+    1024     0.46ms      13MiB     0.32ms      38MiB     2.19ms     401MiB
+    2048     1.41ms      26MiB     0.86ms      77MiB     8.25ms    1604MiB
+    4096     4.88ms      54MiB     2.77ms     156MiB    34.26ms    6416MiB
+    8192    18.09ms     103MiB     9.98ms     303MiB   139.53ms   25664MiB
+   16384    69.67ms     206MiB    37.73ms     606MiB        (skipped: OOM)
+
+wrote results/gpt2xl_causal_a100_m0.99.csv
+
+======================= llama7b =======================
+GPU: NVIDIA A100-SXM4-80GB  torch 2.13.0+cu130  triton 3.7.1
+SDPA backends available: flash, mem_efficient, math
+shared memory budget: 166912 B   fwd tile 128x64w8s3   bwd tile 64x64w8s2
+
+=== FWD  config=llama7b batch=2 heads=32 d=128 causal=True dtype=fp16 ===
+  seqlen                triton                  sdpa                 naive
+--------------------------------------------------------------------------
+     512     0.08ms       8MiB     0.07ms       8MiB     0.34ms      72MiB
+    1024     0.20ms      16MiB     0.16ms      16MiB     1.21ms     273MiB
+    2048     0.61ms      32MiB     0.46ms      33MiB     4.82ms    1060MiB
+    4096     2.12ms      65MiB     1.61ms      65MiB    21.19ms    4176MiB
+    8192     7.93ms     130MiB     6.05ms     130MiB        (skipped: OOM)
+   16384    31.18ms     260MiB    23.28ms     260MiB        (skipped: OOM)
+
+=== BWD  config=llama7b batch=2 heads=32 d=128 causal=True dtype=fp16 ===
+  seqlen                triton                  sdpa                 naive
+--------------------------------------------------------------------------
+     512     0.38ms      16MiB     0.27ms      48MiB     0.87ms     128MiB
+    1024     0.92ms      32MiB     0.67ms      97MiB     2.95ms     513MiB
+    2048     3.06ms      65MiB     1.89ms     193MiB    11.11ms    2052MiB
+    4096    11.15ms     130MiB     6.24ms     386MiB    46.06ms    8208MiB
+    8192    42.83ms     260MiB    22.76ms     772MiB        (skipped: OOM)
+   16384   168.86ms     520MiB    86.74ms    1544MiB        (skipped: OOM)
+
+wrote results/llama7b_causal_a100_m0.99.csv
+
+======================= llama13b =======================
+GPU: NVIDIA A100-SXM4-80GB  torch 2.13.0+cu130  triton 3.7.1
+SDPA backends available: flash, mem_efficient, math
+shared memory budget: 166912 B   fwd tile 128x64w8s3   bwd tile 64x64w8s2
+
+=== FWD  config=llama13b batch=2 heads=40 d=128 causal=True dtype=fp16 ===
+  seqlen                triton                  sdpa                 naive
+--------------------------------------------------------------------------
+     512     0.10ms      10MiB     0.09ms      10MiB     0.42ms      90MiB
+    1024     0.23ms      20MiB     0.19ms      20MiB     1.48ms     341MiB
+    2048     0.74ms      41MiB     0.56ms      41MiB     5.99ms    1324MiB
+    4096     2.61ms      81MiB     2.00ms      81MiB    26.46ms    5216MiB
+    8192    10.03ms     162MiB     7.57ms     163MiB        (skipped: OOM)
+   16384    38.85ms     325MiB    29.02ms     325MiB        (skipped: OOM)
+
+=== BWD  config=llama13b batch=2 heads=40 d=128 causal=True dtype=fp16 ===
+  seqlen                triton                  sdpa                 naive
+--------------------------------------------------------------------------
+     512     0.37ms      20MiB     0.33ms      60MiB     1.04ms     160MiB
+    1024     1.11ms      41MiB     0.80ms     121MiB     3.63ms     641MiB
+    2048     3.78ms      81MiB     2.34ms     241MiB    13.82ms    2564MiB
+    4096    13.84ms     163MiB     7.72ms     483MiB    57.57ms   10256MiB
+    8192    53.24ms     325MiB    28.34ms     965MiB        (skipped: OOM)
+   16384   211.69ms     650MiB   108.72ms    1930MiB        (skipped: OOM)
+
+wrote results/llama13b_causal_a100_m0.99.csv
+
+======================= llama70b =======================
+GPU: NVIDIA A100-SXM4-80GB  torch 2.13.0+cu130  triton 3.7.1
+SDPA backends available: flash, mem_efficient, math
+shared memory budget: 166912 B   fwd tile 128x64w8s3   bwd tile 64x64w8s2
+
+=== FWD  config=llama70b batch=1 heads=64 d=128 causal=True dtype=fp16 ===
+  seqlen                triton                  sdpa                 naive
+--------------------------------------------------------------------------
+     512     0.09ms       8MiB     0.08ms       8MiB     0.35ms      72MiB
+    1024     0.19ms      16MiB     0.16ms      16MiB     1.20ms     273MiB
+    2048     0.61ms      32MiB     0.46ms      33MiB     4.81ms    1060MiB
+    4096     2.12ms      65MiB     1.62ms      65MiB        (skipped: OOM)
+    8192     7.98ms     130MiB     6.05ms     130MiB        (skipped: OOM)
+
+=== BWD  config=llama70b batch=1 heads=64 d=128 causal=True dtype=fp16 ===
+  seqlen                triton                  sdpa                 naive
+--------------------------------------------------------------------------
+     512     0.36ms      16MiB     0.27ms      48MiB     0.87ms     128MiB
+    1024     0.92ms      32MiB     0.67ms      97MiB     2.95ms     513MiB
+    2048     3.06ms      65MiB     1.88ms     193MiB    11.13ms    2052MiB
+    4096    11.15ms     130MiB     6.30ms     386MiB        (skipped: OOM)
+    8192    42.79ms     260MiB    22.67ms     772MiB        (skipped: OOM)
+
+wrote results/llama70b_causal_a100_m0.99.csv
+
+======================= gpt3 =======================
+GPU: NVIDIA A100-SXM4-80GB  torch 2.13.0+cu130  triton 3.7.1
+SDPA backends available: flash, mem_efficient, math
+shared memory budget: 166912 B   fwd tile 128x64w8s3   bwd tile 64x64w8s2
+
+=== FWD  config=gpt3 batch=1 heads=96 d=128 causal=True dtype=fp16 ===
+  seqlen                triton                  sdpa                 naive
+--------------------------------------------------------------------------
+     512     0.12ms      12MiB     0.10ms      12MiB     0.50ms     108MiB
+    1024     0.27ms      24MiB     0.21ms      24MiB     1.77ms     409MiB
+    2048     0.87ms      49MiB     0.66ms      49MiB     7.17ms    1588MiB
+    4096     3.10ms      98MiB     2.36ms      98MiB        (skipped: OOM)
+    8192    11.84ms     195MiB     9.03ms     195MiB        (skipped: OOM)
+
+=== BWD  config=gpt3 batch=1 heads=96 d=128 causal=True dtype=fp16 ===
+  seqlen                triton                  sdpa                 naive
+--------------------------------------------------------------------------
+     512     0.43ms      24MiB     0.37ms      72MiB     1.23ms     192MiB
+    1024     1.31ms      49MiB     0.93ms     145MiB     4.34ms     769MiB
+    2048     4.48ms      98MiB     2.73ms     290MiB    16.56ms    3076MiB
+    4096    16.52ms     196MiB     9.24ms     580MiB        (skipped: OOM)
+    8192    63.89ms     391MiB    34.08ms    1159MiB        (skipped: OOM)
+
+wrote results/gpt3_causal_a100_m0.99.csv
+
+======================= heads ablation (d=128, batch=1, N=4096) =======================
+GPU: NVIDIA A100-SXM4-80GB  torch 2.13.0+cu130  triton 3.7.1
+SDPA backends available: flash, mem_efficient, math
+shared memory budget: 166912 B   fwd tile 128x64w8s3   bwd tile 64x64w8s2
+
+=== FWD  config=llama70b batch=1 heads=4 d=128 causal=True dtype=fp16 ===
+  seqlen                triton                  sdpa
+----------------------------------------------------
+    4096     0.30ms       4MiB     0.25ms       4MiB
+
+=== BWD  config=llama70b batch=1 heads=4 d=128 causal=True dtype=fp16 ===
+  seqlen                triton                  sdpa
+----------------------------------------------------
+    4096     1.05ms       8MiB     0.68ms      24MiB
+
+wrote results/heads4_a100_m0.99.csv
+GPU: NVIDIA A100-SXM4-80GB  torch 2.13.0+cu130  triton 3.7.1
+SDPA backends available: flash, mem_efficient, math
+shared memory budget: 166912 B   fwd tile 128x64w8s3   bwd tile 64x64w8s2
+
+=== FWD  config=llama70b batch=1 heads=8 d=128 causal=True dtype=fp16 ===
+  seqlen                triton                  sdpa
+----------------------------------------------------
+    4096     0.47ms       8MiB     0.34ms       8MiB
+
+=== BWD  config=llama70b batch=1 heads=8 d=128 causal=True dtype=fp16 ===
+  seqlen                triton                  sdpa
+----------------------------------------------------
+    4096     1.73ms      16MiB     1.08ms      48MiB
+
+wrote results/heads8_a100_m0.99.csv
+GPU: NVIDIA A100-SXM4-80GB  torch 2.13.0+cu130  triton 3.7.1
+SDPA backends available: flash, mem_efficient, math
+shared memory budget: 166912 B   fwd tile 128x64w8s3   bwd tile 64x64w8s2
+
+=== FWD  config=llama70b batch=1 heads=16 d=128 causal=True dtype=fp16 ===
+  seqlen                triton                  sdpa
+----------------------------------------------------
+    4096     0.77ms      16MiB     0.50ms      16MiB
+
+=== BWD  config=llama70b batch=1 heads=16 d=128 causal=True dtype=fp16 ===
+  seqlen                triton                  sdpa
+----------------------------------------------------
+    4096     3.08ms      32MiB     1.79ms      97MiB
+
+wrote results/heads16_a100_m0.99.csv
+GPU: NVIDIA A100-SXM4-80GB  torch 2.13.0+cu130  triton 3.7.1
+SDPA backends available: flash, mem_efficient, math
+shared memory budget: 166912 B   fwd tile 128x64w8s3   bwd tile 64x64w8s2
+
+=== FWD  config=llama70b batch=1 heads=32 d=128 causal=True dtype=fp16 ===
+  seqlen                triton                  sdpa
+----------------------------------------------------
+    4096     1.36ms      32MiB     0.86ms      33MiB
+
+=== BWD  config=llama70b batch=1 heads=32 d=128 causal=True dtype=fp16 ===
+  seqlen                triton                  sdpa
+----------------------------------------------------
+    4096     5.77ms      65MiB     3.23ms     193MiB
+
+wrote results/heads32_a100_m0.99.csv
+GPU: NVIDIA A100-SXM4-80GB  torch 2.13.0+cu130  triton 3.7.1
+SDPA backends available: flash, mem_efficient, math
+shared memory budget: 166912 B   fwd tile 128x64w8s3   bwd tile 64x64w8s2
+
+=== FWD  config=llama70b batch=1 heads=64 d=128 causal=True dtype=fp16 ===
+  seqlen                triton                  sdpa
+----------------------------------------------------
+    4096     2.58ms      65MiB     1.61ms      65MiB
+
+=== BWD  config=llama70b batch=1 heads=64 d=128 causal=True dtype=fp16 ===
+  seqlen                triton                  sdpa
+----------------------------------------------------
+    4096    11.15ms     130MiB     6.23ms     386MiB
+
+wrote results/heads64_a100_m0.99.csv
+GPU: NVIDIA A100-SXM4-80GB  torch 2.13.0+cu130  triton 3.7.1
+SDPA backends available: flash, mem_efficient, math
+shared memory budget: 166912 B   fwd tile 128x64w8s3   bwd tile 64x64w8s2
+
+=== FWD  config=llama70b batch=1 heads=96 d=128 causal=True dtype=fp16 ===
+  seqlen                triton                  sdpa
+----------------------------------------------------
+    4096     3.50ms      98MiB     2.28ms      98MiB
+
+=== BWD  config=llama70b batch=1 heads=96 d=128 causal=True dtype=fp16 ===
+  seqlen                triton                  sdpa
+----------------------------------------------------
+    4096    16.53ms     195MiB     9.24ms     579MiB
+
+wrote results/heads96_a100_m0.99.csv
+
+==> plots
+wrote results/gpt2_causal_a100_m0.99.png
+wrote results/gpt2xl_causal_a100_m0.99.png
+wrote results/llama7b_causal_a100_m0.99.png
+wrote results/llama13b_causal_a100_m0.99.png
+wrote results/llama70b_causal_a100_m0.99.png
+wrote results/gpt3_causal_a100_m0.99.png
+
+==> heads ablation summary
+mode  heads  impl               ms        TFLOP/s
+fwd   4      triton           0.30           58.0
+fwd   4      sdpa             0.25           68.2
+bwd   4      triton           1.05           57.2
+bwd   4      sdpa             0.68           88.3
+fwd   8      triton           0.47           73.8
+fwd   8      sdpa             0.34          102.2
+bwd   8      triton           1.73           69.6
+bwd   8      sdpa             1.08          111.1
+fwd   16     triton           0.77           89.3
+fwd   16     sdpa             0.50          137.0
+bwd   16     triton           3.08           78.2
+bwd   16     sdpa             1.79          134.6
+fwd   32     triton           1.36          101.2
+fwd   32     sdpa             0.86          159.7
+bwd   32     triton           5.77           83.4
+bwd   32     sdpa             3.23          148.8
+fwd   64     triton           2.58          106.6
+fwd   64     sdpa             1.61          170.7
+bwd   64     triton          11.15           86.3
+bwd   64     sdpa             6.23          154.5
+fwd   96     triton           3.50          117.7
+fwd   96     sdpa             2.28          181.1
+bwd   96     triton          16.53           87.3
+bwd   96     sdpa             9.24          156.2
+
+done. results/ now holds:
+results/gpt2_causal_a100_m0.99.csv
+results/gpt2_causal_a100_m0.99.png
+results/gpt2xl_causal_a100_m0.99.csv
+results/gpt2xl_causal_a100_m0.99.png
+results/gpt3_causal_a100_m0.99.csv
+results/gpt3_causal_a100_m0.99.png
+results/heads16_a100_m0.99.csv
+results/heads32_a100_m0.99.csv
+results/heads4_a100_m0.99.csv
+results/heads64_a100_m0.99.csv
+results/heads8_a100_m0.99.csv
+results/heads96_a100_m0.99.csv
+results/llama13b_causal_a100_m0.99.csv
+results/llama13b_causal_a100_m0.99.png
+results/llama70b_causal_a100_m0.99.csv
+results/llama70b_causal_a100_m0.99.png
+results/llama7b_causal_a100_m0.99.csv
+results/llama7b_causal_a100_m0.99.png
+results/sweep_a100_m0.99.log

@@ -26,13 +26,17 @@ ABSOLUTE_FLOOR = 2e-3
 
 
 def make_qkv(batch, heads, seqlen, head_dim, dtype=torch.float16, seqlen_k=None,
-             requires_grad=False, device="cuda", std=0.5):
-    """Random Q/K/V. std=0.5 keeps pre-softmax scores in a realistic range."""
+             requires_grad=False, device="cuda", std=0.5, kv_heads=None):
+    """Random Q/K/V. std=0.5 keeps pre-softmax scores in a realistic range.
+
+    kv_heads < heads produces a grouped-query shape; None means ordinary MHA.
+    """
     seqlen_k = seqlen_k if seqlen_k is not None else seqlen
+    kv_heads = kv_heads if kv_heads is not None else heads
     shapes = [
         (batch, heads, seqlen, head_dim),
-        (batch, heads, seqlen_k, head_dim),
-        (batch, heads, seqlen_k, head_dim),
+        (batch, kv_heads, seqlen_k, head_dim),
+        (batch, kv_heads, seqlen_k, head_dim),
     ]
     return tuple(
         torch.empty(s, dtype=dtype, device=device)

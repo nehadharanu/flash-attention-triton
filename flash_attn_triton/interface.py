@@ -38,8 +38,20 @@ def _check_inputs(q, k, v, causal):
         raise ValueError("expected 4D tensors of shape (batch, heads, seqlen, head_dim)")
 
     b, h, m, d = q.shape
-    if k.shape[0] != b or v.shape[0] != b or k.shape[1] != h or v.shape[1] != h:
-        raise ValueError("q, k and v must agree on batch and head count")
+    if k.shape[0] != b or v.shape[0] != b:
+        raise ValueError("q, k and v must agree on batch size")
+    if k.shape[1] != v.shape[1]:
+        raise ValueError(
+            f"k and v must have the same head count; got {k.shape[1]} and {v.shape[1]}"
+        )
+    h_kv = k.shape[1]
+    if h % h_kv != 0:
+        # GQA groups query heads evenly across KV heads. A non-divisor would leave
+        # some KV head serving a different number of queries, which is not GQA.
+        raise ValueError(
+            f"query head count {h} must be divisible by key/value head count {h_kv} "
+            "(grouped-query attention requires equal-sized groups)"
+        )
     if k.shape[2] != v.shape[2]:
         raise ValueError("k and v must have the same sequence length")
     if k.shape[3] != d or v.shape[3] != d:
@@ -67,6 +79,8 @@ class _FlashAttention(torch.autograd.Function):
         q, k, v = (_as_last_dim_contiguous(t) for t in (q, k, v))
 
         b, h, m, d = q.shape
+        h_kv = k.shape[1]
+        group = h // h_kv
         n = k.shape[2]
         if sm_scale is None:
             sm_scale = 1.0 / math.sqrt(d)
@@ -94,6 +108,7 @@ class _FlashAttention(torch.autograd.Function):
             BLOCK_D=block_d,
             IS_CAUSAL=causal,
             EVEN_D=(block_d == d),
+            GROUP=group,
             num_warps=num_warps,
             num_stages=num_stages,
         )
@@ -110,6 +125,8 @@ class _FlashAttention(torch.autograd.Function):
 
         do = _as_last_dim_contiguous(do)
         b, h, m, d = q.shape
+        h_kv = k.shape[1]
+        group = h // h_kv
         n = k.shape[2]
 
         dq = torch.empty_like(q)
@@ -135,7 +152,7 @@ class _FlashAttention(torch.autograd.Function):
             num_warps=4,
         )
 
-        _attn_bwd_dkdv[(triton.cdiv(n, block_n), b * h)](
+        _attn_bwd_dkdv[(triton.cdiv(n, block_n), b * h_kv)](
             q, k, v, do, dk, dv, lse, delta,
             sm_scale,
             *q.stride(),
@@ -145,12 +162,13 @@ class _FlashAttention(torch.autograd.Function):
             *dk.stride(),
             *dv.stride(),
             *lse.stride(),
-            h, m, n, d,
+            h_kv, m, n, d,
             BLOCK_M=block_m,
             BLOCK_N=block_n,
             BLOCK_D=block_d,
             IS_CAUSAL=causal,
             EVEN_D=even_d,
+            GROUP=group,
             num_warps=num_warps,
             num_stages=num_stages,
         )
@@ -170,6 +188,7 @@ class _FlashAttention(torch.autograd.Function):
             BLOCK_D=block_d,
             IS_CAUSAL=causal,
             EVEN_D=even_d,
+            GROUP=group,
             num_warps=num_warps,
             num_stages=num_stages,
         )

@@ -1,0 +1,84 @@
+==> environment
+name, memory.total [MiB], compute_cap
+NVIDIA A100-SXM4-80GB, 81920 MiB, 8.0
+torch 2.2.0+cu121  triton 2.2.0  cuda 12.1  device NVIDIA A100-SXM4-80GB
+gpu slug: a100
+
+==> installing
+ERROR: pip's dependency resolver does not currently take into account all the packages that are installed. This behaviour is the source of the following dependency conflicts.
+torchaudio 2.2.0 requires torch==2.2.0, but you have torch 2.13.0 which is incompatible.
+torchvision 0.17.0 requires torch==2.2.0, but you have torch 2.13.0 which is incompatible.
+WARNING: Running pip as the 'root' user can result in broken permissions and conflicting behaviour with the system package manager. It is recommended to use a virtual environment instead: https://pip.pypa.io/warnings/venv
+
+[notice] A new release of pip is available: 24.0 -> 26.2.1
+[notice] To update, run: python -m pip install --upgrade pip
+
+==> checking SDPA has a FlashAttention backend
+OK: SDPA FlashAttention backend is available
+
+==> correctness
+........................................................................ [ 88%]
+.........                                                                [100%]
+
+==> benchmarks
+GPU: NVIDIA A100-SXM4-80GB  torch 2.13.0+cu130  triton 3.7.1
+SDPA backends available: flash, mem_efficient, math
+
+=== FWD  config=gpt2 batch=4 heads=12 d=64 causal=True dtype=fp16 ===
+  seqlen                triton                  sdpa                 naive
+--------------------------------------------------------------------------
+     512     0.05ms       3MiB     0.04ms       3MiB     0.24ms      51MiB
+    1024     0.09ms       6MiB     0.08ms       6MiB     0.89ms     199MiB
+    2048     0.25ms      12MiB     0.21ms      12MiB     3.47ms     784MiB
+    4096     0.83ms      25MiB     0.67ms      25MiB    15.36ms    3112MiB
+    8192     2.99ms      50MiB     2.43ms      50MiB    64.65ms   12416MiB
+   16384    11.54ms      99MiB     9.49ms      99MiB        (skipped: OOM)
+   32768    45.66ms     198MiB    37.31ms     198MiB        (skipped: OOM)
+
+=== BWD  config=gpt2 batch=4 heads=12 d=64 causal=True dtype=fp16 ===
+  seqlen                triton                  sdpa                 naive
+--------------------------------------------------------------------------
+     512     0.34ms       6MiB     0.14ms      18MiB     0.59ms      96MiB
+    1024     0.35ms      12MiB     0.31ms      36MiB     2.11ms     385MiB
+    2048     1.08ms      25MiB     0.83ms      73MiB     7.94ms    1540MiB
+    4096     3.76ms      50MiB     2.64ms     146MiB    32.91ms    6160MiB
+    8192    14.14ms      99MiB     9.47ms     291MiB   134.15ms   24640MiB
+   16384    55.07ms     198MiB    35.98ms     582MiB        (skipped: OOM)
+   32768   217.07ms     396MiB   140.54ms    1164MiB        (skipped: OOM)
+
+wrote results/gpt2_causal_a100.csv
+GPU: NVIDIA A100-SXM4-80GB  torch 2.13.0+cu130  triton 3.7.1
+SDPA backends available: flash, mem_efficient, math
+
+=== FWD  config=llama7b batch=2 heads=32 d=128 causal=True dtype=fp16 ===
+  seqlen                triton                  sdpa                 naive
+--------------------------------------------------------------------------
+     512     0.14ms       8MiB     0.08ms       8MiB     0.35ms      72MiB
+    1024     0.35ms      16MiB     0.16ms      16MiB     1.20ms     273MiB
+    2048     1.19ms      32MiB     0.46ms      33MiB     4.81ms    1060MiB
+    4096     4.39ms      65MiB     1.60ms      65MiB    21.19ms    4176MiB
+    8192    16.89ms     130MiB     5.99ms     130MiB        (skipped: OOM)
+   16384    66.83ms     260MiB    23.02ms     260MiB        (skipped: OOM)
+
+=== BWD  config=llama7b batch=2 heads=32 d=128 causal=True dtype=fp16 ===
+  seqlen                triton                  sdpa                 naive
+--------------------------------------------------------------------------
+     512     0.37ms      16MiB     0.28ms      48MiB     0.87ms     128MiB
+    1024     1.07ms      32MiB     0.67ms      97MiB     2.94ms     513MiB
+    2048     3.72ms      65MiB     1.88ms     193MiB    11.09ms    2052MiB
+    4096    13.84ms     130MiB     6.25ms     386MiB    46.06ms    8208MiB
+    8192    53.31ms     260MiB    22.48ms     772MiB        (skipped: OOM)
+   16384   210.76ms     520MiB    86.49ms    1544MiB        (skipped: OOM)
+
+wrote results/llama7b_causal_a100.csv
+
+==> plots
+wrote results/gpt2_causal_a100.png
+wrote results/llama7b_causal_a100.png
+
+done. results/ now holds:
+results/gpt2_causal_a100.csv
+results/gpt2_causal_a100.png
+results/llama7b_causal_a100.csv
+results/llama7b_causal_a100.png
+results/run_a100.log
